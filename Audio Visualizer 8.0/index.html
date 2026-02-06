@@ -1,0 +1,2200 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neural Audio Analysis System</title>
+    <style>
+        :root {
+            --bg-color: #050505;
+            --ui-color: #00ff9d;
+            --ui-dim: #005533;
+            --accent-1: #ff0055;
+            --accent-2: #00ccff;
+            --accent-3: #ffcc00;
+            --font-mono: 'Courier New', Courier, monospace;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            overflow: hidden;
+            font-family: var(--font-mono);
+            color: var(--ui-color);
+            user-select: none;
+            display: flex;
+            height: 100vh;
+            width: 100vw;
+            transition: filter 0.5s ease;
+            /* Smooth transition for grayscale */
+        }
+
+        /* GRAYSCALE MODE CLASS */
+        body.grayscale-mode {
+            filter: grayscale(100%) contrast(1.2) brightness(1.1);
+        }
+
+        /* LAYOUT CONTAINERS */
+        #visualizer-container {
+            flex-grow: 1;
+            position: relative;
+            height: 100%;
+            overflow: hidden;
+            transition: width 0.3s ease;
+        }
+
+        #controls-sidebar {
+            width: 300px;
+            height: 100%;
+            background: rgba(10, 10, 10, 0.85);
+            backdrop-filter: blur(12px);
+            border-left: 1px solid rgba(0, 255, 157, 0.15);
+            display: flex;
+            flex-direction: column;
+            transition: margin-right 0.3s cubic-bezier(0.4, 0, 0.2, 1), transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 20;
+            flex-shrink: 0;
+            box-shadow: -5px 0 20px rgba(0, 0, 0, 0.5);
+        }
+
+        #controls-sidebar.collapsed {
+            margin-right: -300px;
+            transform: translateX(100%);
+        }
+
+        /* Layers */
+        #canvas-3d {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #canvas-hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* SAMPLER UI STYLING */
+        #sampler-container {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            width: 220px;
+            /* Matches HUD width */
+            z-index: 15;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+            pointer-events: auto;
+            /* Ensure clickable */
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        #sampler-container.hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(20px);
+        }
+
+        #sampler-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            height: 220px;
+        }
+
+        .sample-pad {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(0, 255, 157, 0.2);
+            border-radius: 4px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.6rem;
+            color: #555;
+            transition: all 0.1s;
+            user-select: none;
+            position: relative;
+        }
+
+        .sample-pad:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: var(--ui-color);
+            color: #aaa;
+        }
+
+        .sample-pad.loaded {
+            background: rgba(0, 255, 157, 0.1);
+            border-color: var(--ui-color);
+            color: var(--ui-color);
+            box-shadow: 0 0 5px rgba(0, 255, 157, 0.2);
+        }
+
+        .sample-pad.playing {
+            background: var(--ui-color);
+            color: #000;
+            transform: scale(0.95);
+            box-shadow: 0 0 15px var(--ui-color);
+        }
+
+        /* Highlight currently selected/last hit pad */
+        .sample-pad.selected {
+            border-color: #fff;
+            box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+        }
+
+        /* Ensure selected loaded pads keep color tint but have white border */
+        .sample-pad.loaded.selected {
+            border-color: #fff;
+            box-shadow: 0 0 10px rgba(0, 255, 157, 0.4), inset 0 0 5px rgba(255, 255, 255, 0.2);
+        }
+
+        /* Key hint overlay */
+        .key-hint {
+            position: absolute;
+            bottom: 2px;
+            right: 2px;
+            font-size: 0.5rem;
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        #btn-clear-sample {
+            width: 100%;
+            background: rgba(50, 10, 20, 0.8);
+            border: 1px solid #802030;
+            color: #ff5577;
+            font-family: var(--font-mono);
+            font-size: 0.6rem;
+            padding: 6px;
+            cursor: pointer;
+            text-transform: uppercase;
+            border-radius: 3px;
+            text-align: center;
+            transition: all 0.2s;
+        }
+
+        #btn-clear-sample:hover {
+            background: rgba(100, 20, 40, 0.9);
+            box-shadow: 0 0 10px rgba(255, 0, 85, 0.3);
+            color: #fff;
+        }
+
+        /* CONTROLS STYLING */
+        #controls-header {
+            padding: 12px 15px;
+            background: rgba(0, 255, 157, 0.05);
+            color: var(--ui-color);
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--ui-dim);
+            flex-shrink: 0;
+            cursor: pointer;
+            letter-spacing: 1px;
+            font-size: 0.8rem;
+        }
+
+        #controls-header:hover {
+            background: rgba(0, 255, 157, 0.15);
+        }
+
+        #controls-header .arrow {
+            transition: transform 0.3s ease;
+        }
+
+        .controls-scroll {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding: 15px;
+            padding-bottom: 50px;
+        }
+
+        /* Custom Scrollbar */
+        .controls-scroll::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .controls-scroll::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.2);
+        }
+
+        .controls-scroll::-webkit-scrollbar-thumb {
+            background: var(--ui-dim);
+            border-radius: 2px;
+        }
+
+        .controls-scroll::-webkit-scrollbar-thumb:hover {
+            background: var(--ui-color);
+        }
+
+        /* GENERIC CONTROL GROUP */
+        .control-group {
+            margin-bottom: 15px;
+            position: relative;
+        }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+            color: #777;
+            font-size: 0.6rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 600;
+        }
+
+        /* PARAMETER GRID SYSTEM */
+        .parameter-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 20px;
+        }
+
+        .parameter-item {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 4px;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            transition: border-color 0.2s, background 0.2s;
+        }
+
+        .parameter-item:hover {
+            border-color: rgba(0, 255, 157, 0.3);
+            background: rgba(255, 255, 255, 0.04);
+        }
+
+        /* SLIDER STYLING */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            display: block;
+            margin: 0;
+            background: transparent;
+            outline: none;
+            padding: 4px 0;
+            cursor: pointer;
+        }
+
+        /* Track */
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 2px;
+            background: rgba(0, 85, 51, 0.5);
+            border-radius: 2px;
+            transition: background 0.2s;
+        }
+
+        input[type=range]:hover::-webkit-slider-runnable-track {
+            background: rgba(0, 85, 51, 1);
+        }
+
+        /* Thumb */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 10px;
+            width: 10px;
+            border-radius: 50%;
+            background: var(--ui-color);
+            margin-top: -4px;
+            box-shadow: 0 0 5px rgba(0, 255, 157, 0.3);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        input[type=range]:active::-webkit-slider-thumb {
+            transform: scale(1.2);
+            box-shadow: 0 0 10px rgba(0, 255, 157, 0.6);
+        }
+
+        /* Toggle Grid System */
+        .toggle-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 20px;
+        }
+
+        .toggle-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: rgba(255, 255, 255, 0.03);
+            padding: 6px 8px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 4px;
+            font-size: 0.55rem;
+            color: #bbb;
+            transition: all 0.2s;
+        }
+
+        .toggle-item:hover {
+            border-color: var(--ui-dim);
+            background: rgba(255, 255, 255, 0.05);
+            color: #fff;
+        }
+
+        input[type=checkbox] {
+            accent-color: var(--ui-color);
+            cursor: pointer;
+            width: 11px;
+            height: 11px;
+            margin: 0;
+        }
+
+        /* Custom Labels for small checkboxes */
+        .chk-label {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            font-size: 0.5rem;
+            color: #666;
+            cursor: pointer;
+        }
+
+        .chk-label:hover {
+            color: #fff;
+        }
+
+        select {
+            width: 100%;
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid var(--ui-dim);
+            color: var(--ui-color);
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            padding: 4px;
+            outline: none;
+            cursor: pointer;
+            margin-bottom: 5px;
+            border-radius: 3px;
+        }
+
+        select:hover {
+            background: rgba(0, 255, 157, 0.05);
+        }
+
+        select option {
+            background: #050505;
+            color: var(--ui-color);
+        }
+
+        .btn-small {
+            width: 100%;
+            padding: 6px;
+            font-size: 0.65rem;
+            border: 1px solid var(--ui-dim);
+            background: rgba(0, 255, 157, 0.05);
+            color: var(--ui-color);
+            cursor: pointer;
+            font-family: var(--font-mono);
+            text-transform: uppercase;
+            transition: all 0.2s;
+            margin-bottom: 0;
+            font-weight: bold;
+            border-radius: 3px;
+        }
+
+        .btn-small:hover {
+            background: rgba(0, 255, 157, 0.2);
+        }
+
+        /* B&W Button Styling */
+        #btn-grayscale {
+            background: rgba(50, 50, 50, 0.5);
+            color: #888;
+            border-color: #444;
+        }
+
+        #btn-grayscale.active {
+            background: #fff;
+            color: #000;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+        }
+
+        .player-controls {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 15px;
+        }
+
+        .player-btn {
+            flex: 1;
+            background: rgba(0, 255, 157, 0.05);
+            border: 1px solid var(--ui-dim);
+            color: var(--ui-color);
+            padding: 6px 0;
+            font-family: var(--font-mono);
+            font-size: 0.6rem;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            text-align: center;
+            border-radius: 3px;
+        }
+
+        .player-btn:hover {
+            background: var(--ui-color);
+            color: #000;
+        }
+
+        .player-btn.active {
+            background: var(--ui-color);
+            color: #000;
+            box-shadow: 0 0 10px var(--ui-color);
+        }
+
+        #pl-load {
+            flex: 0.6;
+            background: rgba(255, 255, 255, 0.05);
+            border-color: #555;
+            color: #aaa;
+        }
+
+        #pl-load:hover {
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+        }
+
+        /* PRESET STYLES */
+        .preset-grid {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+
+        .btn-preset {
+            flex: 1;
+            background: rgba(0, 255, 157, 0.05);
+            border: 1px solid #333;
+            color: #777;
+            padding: 8px 0;
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            cursor: pointer;
+            text-align: center;
+            transition: all 0.2s;
+            border-radius: 2px;
+        }
+
+        .btn-preset:hover {
+            background: rgba(0, 255, 157, 0.15);
+            color: #fff;
+            border-color: var(--ui-dim);
+        }
+
+        .btn-preset.active {
+            background: var(--ui-color);
+            color: #000;
+            font-weight: bold;
+            box-shadow: 0 0 8px rgba(0, 255, 157, 0.3);
+        }
+
+        .btn-save {
+            width: 100%;
+            background: rgba(255, 0, 85, 0.1);
+            border: 1px solid #550022;
+            color: var(--accent-1);
+            padding: 6px;
+            font-family: var(--font-mono);
+            font-size: 0.6rem;
+            cursor: pointer;
+            text-transform: uppercase;
+            margin-bottom: 15px;
+            transition: all 0.2s;
+            border-radius: 2px;
+        }
+
+        .btn-save:hover {
+            background: rgba(255, 0, 85, 0.3);
+            box-shadow: 0 0 10px rgba(255, 0, 85, 0.2);
+        }
+
+        .section-title {
+            color: #555;
+            font-size: 0.6rem;
+            margin-bottom: 10px;
+            margin-top: 5px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            border-bottom: 1px solid #222;
+            padding-bottom: 3px;
+            font-weight: bold;
+        }
+
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .display-none {
+            display: none !important;
+        }
+    </style>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+
+<body>
+
+    <!-- MAIN LAYOUT -->
+    <div id="visualizer-container">
+        <canvas id="canvas-3d"></canvas>
+        <canvas id="canvas-hud"></canvas>
+        <input type="file" id="inp-file" accept="audio/*" style="display:none;">
+
+        <!-- SAMPLER UI WRAPPER -->
+        <div id="sampler-container" class="hidden">
+            <!-- Grid generated by JS -->
+            <div id="sampler-grid"></div>
+            <button id="btn-clear-sample">CLEAR SELECTED</button>
+            <input type="file" id="inp-sample" accept="audio/*" style="display:none;">
+        </div>
+    </div>
+
+    <!-- RIGHT SIDEBAR -->
+    <div id="controls-sidebar">
+        <div id="controls-header">
+            <span>VISUAL DYNAMICS [SPC]</span>
+            <span class="arrow">▼</span>
+        </div>
+
+        <div class="controls-scroll">
+
+            <!-- AUDIO PLAYER -->
+            <div id="audio-controls-section">
+                <div class="section-title" style="margin-top:0;">AUDIO CONTROL</div>
+
+                <!-- MIC TOGGLE & VOLUME -->
+                <div class="control-group"
+                    style="margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display:flex; align-items: center; gap: 8px;">
+                        <span style="color:#777; font-size:0.6rem; font-weight:600; letter-spacing:0.5px;">MIC
+                            INPUT</span>
+                        <input type="checkbox" id="chk-mic">
+                    </div>
+
+                    <div style="display:flex; align-items: center; gap: 5px; width: 45%;">
+                        <span style="color:#777; font-size:0.5rem;">VOL</span>
+                        <input type="range" id="inp-volume" min="0" max="1" step="0.01" value="0.5" style="margin:0;">
+                    </div>
+                </div>
+
+                <div class="player-controls">
+                    <button id="pl-stop" class="player-btn">STOP</button>
+                    <button id="pl-play" class="player-btn">PLAY</button>
+                    <button id="pl-pause" class="player-btn">PAUSE</button>
+                    <button id="pl-load" class="player-btn">LOAD</button>
+                </div>
+            </div>
+
+            <!-- NEW PRESETS SECTION -->
+            <div class="section-title">PRESETS</div>
+            <div class="preset-grid">
+                <button id="btn-p1" class="btn-preset active">1</button>
+                <button id="btn-p2" class="btn-preset">2</button>
+                <button id="btn-p3" class="btn-preset">3</button>
+                <button id="btn-p4" class="btn-preset">4</button>
+            </div>
+            <button id="btn-save-preset" class="btn-save">SAVE CURRENT SETTINGS</button>
+
+            <!-- PALETTE & SHAPE SELECTOR -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 15px;">
+                <!-- Palette -->
+                <div class="parameter-item" style="padding: 10px;">
+                    <div class="control-label" style="margin-bottom:5px;">
+                        <span>PALETTE</span>
+                        <span id="val-palette" style="color:var(--ui-color);">SPECTRUM</span>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                        <button id="btn-palette" class="btn-small" style="margin-bottom:0;">NEXT</button>
+                        <!-- B&W TOGGLE -->
+                        <button id="btn-grayscale" class="btn-small" style="margin-bottom:0;">B&W</button>
+                    </div>
+                </div>
+
+                <!-- Shape -->
+                <div class="parameter-item" style="padding: 10px;">
+                    <div class="control-label" style="margin-bottom:5px;"><span>SHAPE</span></div>
+                    <select id="sel-shape" style="margin-bottom:0;">
+                        <option value="sphere">SPHERE</option>
+                        <option value="pyramid">PYRAMID</option>
+                        <option value="cube">CUBE</option>
+                        <option value="torus">TORUS</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="section-title">TOGGLES</div>
+            <div class="toggle-grid">
+                <div class="toggle-item"><span>CENTER</span> <input type="checkbox" id="chk-sphere" checked></div>
+                <div class="toggle-item"><span>SPACE</span> <input type="checkbox" id="chk-space" checked></div>
+                <div class="toggle-item"><span>BASS PEAK</span> <input type="checkbox" id="chk-basspeak"></div>
+                <div class="toggle-item"><span>KALEIDOSCOPE</span> <input type="checkbox" id="chk-kaleido"></div>
+                <div class="toggle-item"><span>360 CAM</span> <input type="checkbox" id="chk-360"></div>
+                <!-- NEW SAMPLER TOGGLE -->
+                <div class="toggle-item"><span>SAMPLER</span> <input type="checkbox" id="chk-sampler"></div>
+            </div>
+
+            <div class="section-title">PARAMETERS</div>
+
+            <!-- COMPACT SLIDER GRID -->
+            <div class="parameter-grid">
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>SHAPE SIZE</span></div>
+                    <input type="range" id="inp-shapesize" min="0.1" max="8.0" step="0.1" value="1.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>KAL. DIVS</span> <span id="val-kaldivs">2.0</span></div>
+                    <input type="range" id="inp-kaldivs" min="2.0" max="16.0" step="1.0" value="2.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label">
+                        <span>SPIN SPEED</span>
+                        <label class="chk-label"><input type="checkbox" id="chk-spin"> REV</label>
+                    </div>
+                    <input type="range" id="inp-spinspeed" min="0.0" max="0.05" step="0.001" value="0.005">
+                </div>
+
+                <!-- SPINSENS now hosts AUDIO SPIN checkbox -->
+                <div class="parameter-item">
+                    <div class="control-label">
+                        <span>SPIN SENS</span>
+                        <label class="chk-label"><input type="checkbox" id="chk-audiospin"> AUD</label>
+                    </div>
+                    <input type="range" id="inp-spinsens" min="0.0" max="0.2" step="0.001" value="0.05">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>MTN SENS</span> <span id="val-mtnsens">3.0</span></div>
+                    <input type="range" id="inp-mtnsens" min="0.0" max="10.0" step="0.1" value="3.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>FOG HEIGHT</span> <span id="val-fog">0.0</span></div>
+                    <input type="range" id="inp-fog" min="-50.0" max="50.0" step="1.0" value="0.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>TRAIL LEN</span> <span id="val-trail">0.7</span></div>
+                    <input type="range" id="inp-trail" min="0.1" max="0.98" step="0.01" value="0.7">
+                </div>
+
+                <!-- GRAVITY now hosts ANTIGRAV checkbox -->
+                <div class="parameter-item">
+                    <div class="control-label">
+                        <span>GRAVITY</span>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <label class="chk-label"><input type="checkbox" id="chk-grav"> ON</label>
+                            <label class="chk-label"><input type="checkbox" id="chk-antigrav"> UP</label>
+                        </div>
+                    </div>
+                    <input type="range" id="inp-grav" min="0" max="1" step="0.01" value="0.1" disabled>
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>MOUSE FORCE</span> <span id="val-mouse">5.0</span></div>
+                    <input type="range" id="inp-mouse" min="0" max="20" step="0.1" value="5.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>DENSITY</span> <span id="val-density">0.5</span></div>
+                    <input type="range" id="inp-density" min="0.1" max="1.0" step="0.1" value="0.5">
+                </div>
+
+                <!-- REPURPOSED SLIDER: PARTICLE RADIUS -> FLOOR RADIUS -->
+                <div class="parameter-item">
+                    <div class="control-label"><span>FLOOR RAD</span> <span id="val-pradius">80.0</span></div>
+                    <input type="range" id="inp-pradius" min="50.0" max="500.0" step="10.0" value="80.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>FLOOR SCALE</span> <span id="val-floor">3.0</span></div>
+                    <input type="range" id="inp-floor" min="1.0" max="20.0" step="0.1" value="3.0">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>PAT. MOD</span> <span id="val-pattern">0.2</span></div>
+                    <input type="range" id="inp-pattern" min="0.0" max="2.0" step="0.05" value="0.2">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label">
+                        <span>VORTEX</span>
+                        <label class="chk-label"><input type="checkbox" id="chk-vortex" checked> ON</label>
+                    </div>
+                    <input type="range" id="inp-vortex" min="10.0" max="100.0" step="1.0" value="40.0">
+                </div>
+
+                <!-- NEW VORTEX DENSITY SLIDER -->
+                <div class="parameter-item">
+                    <div class="control-label"><span>VORTEX DENS</span> <span id="val-vdens">0.5</span></div>
+                    <input type="range" id="inp-vdens" min="0.0" max="2.0" step="0.1" value="0.5">
+                </div>
+
+                <div class="parameter-item">
+                    <div class="control-label"><span>DISPERSION</span> <span id="val-disp">1.0</span></div>
+                    <input type="range" id="inp-disp" min="0.1" max="5.0" step="0.1" value="1.0">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="canvas-3d"></canvas>
+    <canvas id="canvas-hud"></canvas>
+
+    <script>
+        (function () {
+            /**
+             * CONFIGURATION
+             */
+
+            const PALETTES = [
+                { name: "SPECTRUM", base: 0.05, range: 0.75 },
+                { name: "FIRE", base: 0.0, range: 0.15 },
+                { name: "ICE", base: 0.5, range: 0.2 },
+                { name: "TOXIC", base: 0.25, range: 0.2 },
+                { name: "NEON", base: 0.8, range: 0.3 },
+                { name: "RAINBOW", base: 0.0, range: 1.0 }
+            ];
+
+            // Initial Default Config
+            let config = {
+                trail: 0.7,
+                mouseForce: 5.0,
+                gravityOn: false,
+                gravity: 0.1,
+                dispersion: 1.0,
+                density: 0.5,
+                spinReverse: false,
+                floorScale: 3.0,
+                floorPattern: 0.2,
+                vortexSize: 40.0,
+                vortexDensity: 0.5,
+                vortexOn: true,
+                paletteIndex: 0,
+                autoRainbow: false,
+                showSphere: true,
+                antiGravity: false,
+                bassPeakMode: false,
+                showSpace: true,
+                particleRadius: 80.0, // Now controls Floor Radius
+                spinSpeed: 0.005,
+                audioSpin: false,
+                spinSens: 0.05,
+                kaleidoscope: false,
+                kalDivisions: 2.0,
+                shapeSize: 1.0,
+                mountainSens: 3.0,
+                fogHeight: 0.0,
+                shapeType: 'sphere',
+                grayscale: false,
+                allow360: false,
+                showSampler: false // NEW
+            };
+
+            // PRESET SYSTEM
+            let currentPresetIndex = 0;
+            // Default Presets - can be customized by user
+            const defaultPresets = [
+                { ...config }, // Slot 1: Default
+                { ...config, shapeType: 'pyramid', paletteIndex: 1, trail: 0.9, gravityOn: true, gravity: 0.2, dispersion: 1.5 }, // Slot 2: Fire Pyramid
+                { ...config, shapeType: 'torus', paletteIndex: 2, kaleidoscope: true, kalDivisions: 6, showSpace: false, allow360: true }, // Slot 3: Ice Kaleido (with 360!)
+                { ...config, shapeType: 'cube', paletteIndex: 4, shapeSize: 2.0, bassPeakMode: true, floorScale: 10.0 } // Slot 4: Neon Cube
+            ];
+
+            // Load from LocalStorage or use defaults
+            let savedPresets = localStorage.getItem('audioVizPresets');
+            let presets = savedPresets ? JSON.parse(savedPresets) : defaultPresets;
+
+            // UI Bindings
+            const uiElements = {
+                trail: { inp: document.getElementById('inp-trail'), val: document.getElementById('val-trail') },
+                mouse: { inp: document.getElementById('inp-mouse'), val: document.getElementById('val-mouse') },
+                density: { inp: document.getElementById('inp-density'), val: document.getElementById('val-density') },
+                floor: { inp: document.getElementById('inp-floor'), val: document.getElementById('val-floor') },
+                pattern: { inp: document.getElementById('inp-pattern'), val: document.getElementById('val-pattern') },
+                vortex: { inp: document.getElementById('inp-vortex'), val: document.getElementById('val-vortex'), chk: document.getElementById('chk-vortex') },
+                vDensity: { inp: document.getElementById('inp-vdens'), val: document.getElementById('val-vdens') },
+                disp: { inp: document.getElementById('inp-disp'), val: document.getElementById('val-disp') },
+                grav: { inp: document.getElementById('inp-grav'), val: null, chk: document.getElementById('chk-grav') },
+                antiGrav: { chk: document.getElementById('chk-antigrav') },
+                spin: { chk: document.getElementById('chk-spin') },
+                audioSpin: { chk: document.getElementById('chk-audiospin') },
+                spinSpeed: { inp: document.getElementById('inp-spinspeed'), val: null },
+                spinSens: { inp: document.getElementById('inp-spinsens'), val: null },
+                palette: { btn: document.getElementById('btn-palette'), val: document.getElementById('val-palette') },
+                grayscale: { btn: document.getElementById('btn-grayscale') },
+                sphere: { chk: document.getElementById('chk-sphere') },
+                bassPeak: { chk: document.getElementById('chk-basspeak') },
+                shape: { sel: document.getElementById('sel-shape') },
+                shapeSize: { inp: document.getElementById('inp-shapesize') },
+                space: { chk: document.getElementById('chk-space') },
+                pRadius: { inp: document.getElementById('inp-pradius'), val: document.getElementById('val-pradius') },
+                kaleido: { chk: document.getElementById('chk-kaleido') },
+                kalDivs: { inp: document.getElementById('inp-kaldivs'), val: document.getElementById('val-kaldivs') },
+                mtnSens: { inp: document.getElementById('inp-mtnsens'), val: document.getElementById('val-mtnsens') },
+                fogHeight: { inp: document.getElementById('inp-fog'), val: document.getElementById('val-fog') },
+                mic: { chk: document.getElementById('chk-mic') },
+                volume: { inp: document.getElementById('inp-volume') },
+                cam360: { chk: document.getElementById('chk-360') },
+                sampler: { chk: document.getElementById('chk-sampler') } // NEW
+            };
+
+            function updateUIFromConfig() {
+                // Sliders & Text
+                uiElements.trail.inp.value = config.trail; if (uiElements.trail.val) uiElements.trail.val.innerText = config.trail.toFixed(2);
+                uiElements.mouse.inp.value = config.mouseForce; if (uiElements.mouse.val) uiElements.mouse.val.innerText = config.mouseForce.toFixed(1);
+                uiElements.density.inp.value = config.density; if (uiElements.density.val) uiElements.density.val.innerText = config.density.toFixed(1);
+                uiElements.floor.inp.value = config.floorScale; if (uiElements.floor.val) uiElements.floor.val.innerText = config.floorScale.toFixed(1);
+                uiElements.pattern.inp.value = config.floorPattern; if (uiElements.pattern.val) uiElements.pattern.val.innerText = config.floorPattern.toFixed(2);
+                uiElements.vortex.inp.value = config.vortexSize; if (uiElements.vortex.val) uiElements.vortex.val.innerText = config.vortexSize.toFixed(1);
+                uiElements.vDensity.inp.value = config.vortexDensity; if (uiElements.vDensity.val) uiElements.vDensity.val.innerText = config.vortexDensity.toFixed(1);
+                uiElements.disp.inp.value = config.dispersion; if (uiElements.disp.val) uiElements.disp.val.innerText = config.dispersion.toFixed(1);
+                uiElements.pRadius.inp.value = config.particleRadius; if (uiElements.pRadius.val) uiElements.pRadius.val.innerText = config.particleRadius.toFixed(1);
+                uiElements.spinSpeed.inp.value = config.spinSpeed;
+                uiElements.spinSens.inp.value = config.spinSens;
+                uiElements.shapeSize.inp.value = config.shapeSize;
+                uiElements.mtnSens.inp.value = config.mountainSens; if (uiElements.mtnSens.val) uiElements.mtnSens.val.innerText = config.mountainSens.toFixed(1);
+                uiElements.kalDivs.inp.value = config.kalDivisions; if (uiElements.kalDivs.val) uiElements.kalDivs.val.innerText = config.kalDivisions.toFixed(1);
+                uiElements.fogHeight.inp.value = config.fogHeight; if (uiElements.fogHeight.val) uiElements.fogHeight.val.innerText = config.fogHeight.toFixed(1);
+
+                // Gravity specific
+                uiElements.grav.inp.value = config.gravity;
+                uiElements.grav.chk.checked = config.gravityOn;
+                uiElements.grav.inp.disabled = !config.gravityOn;
+
+                // Checkboxes
+                uiElements.antiGrav.chk.checked = config.antiGravity;
+                uiElements.spin.chk.checked = config.spinReverse;
+                uiElements.audioSpin.chk.checked = config.audioSpin;
+                uiElements.sphere.chk.checked = config.showSphere;
+                uiElements.bassPeak.chk.checked = config.bassPeakMode;
+                uiElements.space.chk.checked = config.showSpace;
+                uiElements.kaleido.chk.checked = config.kaleidoscope;
+                uiElements.cam360.chk.checked = config.allow360;
+                uiElements.vortex.chk.checked = config.vortexOn;
+                uiElements.sampler.chk.checked = config.showSampler; // Update Sampler Toggle
+
+                // Show/Hide Sampler
+                const sGrid = document.getElementById('sampler-container');
+                if (config.showSampler) sGrid.classList.remove('hidden');
+                else sGrid.classList.add('hidden');
+
+
+                // Selects & Labels
+                uiElements.shape.sel.value = config.shapeType;
+                uiElements.palette.val.innerText = PALETTES[config.paletteIndex].name;
+
+                // Trigger visuals
+                updateMainShape(config.shapeType);
+
+                // APPLY GRAYSCALE
+                if (config.grayscale) {
+                    document.body.classList.add('grayscale-mode');
+                    uiElements.grayscale.btn.classList.add('active');
+                } else {
+                    document.body.classList.remove('grayscale-mode');
+                    uiElements.grayscale.btn.classList.remove('active');
+                }
+            }
+
+            function loadPreset(index) {
+                currentPresetIndex = index;
+                config = { ...presets[index] }; // copy
+
+                // Update Active Button
+                document.querySelectorAll('.btn-preset').forEach((btn, i) => {
+                    if (i === index) btn.classList.add('active');
+                    else btn.classList.remove('active');
+                });
+
+                // Ensure rainbow mode is consistent with loaded palette
+                config.autoRainbow = (PALETTES[config.paletteIndex].name === "RAINBOW");
+
+                updateUIFromConfig();
+            }
+
+            function savePreset() {
+                presets[currentPresetIndex] = { ...config };
+                localStorage.setItem('audioVizPresets', JSON.stringify(presets));
+
+                const btn = document.getElementById('btn-save-preset');
+                const originalText = btn.innerText;
+                btn.innerText = "SAVED SLOT " + (currentPresetIndex + 1);
+                btn.style.background = "rgba(0, 255, 157, 0.4)";
+                btn.style.color = "#fff";
+
+                setTimeout(() => {
+                    btn.innerText = originalText;
+                    btn.style.background = "";
+                    btn.style.color = "";
+                }, 1500);
+            }
+
+            // Attach Preset Events
+            document.getElementById('btn-p1').addEventListener('click', () => loadPreset(0));
+            document.getElementById('btn-p2').addEventListener('click', () => loadPreset(1));
+            document.getElementById('btn-p3').addEventListener('click', () => loadPreset(2));
+            document.getElementById('btn-p4').addEventListener('click', () => loadPreset(3));
+            document.getElementById('btn-save-preset').addEventListener('click', savePreset);
+
+
+            // UI Logic
+            uiElements.trail.inp.addEventListener('input', (e) => { config.trail = parseFloat(e.target.value); if (uiElements.trail.val) uiElements.trail.val.innerText = config.trail.toFixed(2); });
+            uiElements.mouse.inp.addEventListener('input', (e) => { config.mouseForce = parseFloat(e.target.value); if (uiElements.mouse.val) uiElements.mouse.val.innerText = config.mouseForce.toFixed(1); });
+            uiElements.density.inp.addEventListener('input', (e) => { config.density = parseFloat(e.target.value); if (uiElements.density.val) uiElements.density.val.innerText = config.density.toFixed(1); });
+            uiElements.floor.inp.addEventListener('input', (e) => { config.floorScale = parseFloat(e.target.value); if (uiElements.floor.val) uiElements.floor.val.innerText = config.floorScale.toFixed(1); });
+            uiElements.pattern.inp.addEventListener('input', (e) => { config.floorPattern = parseFloat(e.target.value); if (uiElements.pattern.val) uiElements.pattern.val.innerText = config.floorPattern.toFixed(2); });
+            uiElements.vortex.inp.addEventListener('input', (e) => { config.vortexSize = parseFloat(e.target.value); if (uiElements.vortex.val) uiElements.vortex.val.innerText = config.vortexSize.toFixed(1); });
+            uiElements.vDensity.inp.addEventListener('input', (e) => { config.vortexDensity = parseFloat(e.target.value); if (uiElements.vDensity.val) uiElements.vDensity.val.innerText = config.vortexDensity.toFixed(1); });
+            uiElements.disp.inp.addEventListener('input', (e) => { config.dispersion = parseFloat(e.target.value); if (uiElements.disp.val) uiElements.disp.val.innerText = config.dispersion.toFixed(1); });
+            uiElements.pRadius.inp.addEventListener('input', (e) => { config.particleRadius = parseFloat(e.target.value); if (uiElements.pRadius.val) uiElements.pRadius.val.innerText = config.particleRadius.toFixed(1); });
+            uiElements.spinSpeed.inp.addEventListener('input', (e) => { config.spinSpeed = parseFloat(e.target.value); });
+            uiElements.spinSens.inp.addEventListener('input', (e) => { config.spinSens = parseFloat(e.target.value); });
+            uiElements.shapeSize.inp.addEventListener('input', (e) => { config.shapeSize = parseFloat(e.target.value); });
+            uiElements.mtnSens.inp.addEventListener('input', (e) => { config.mountainSens = parseFloat(e.target.value); if (uiElements.mtnSens.val) uiElements.mtnSens.val.innerText = config.mountainSens.toFixed(1); });
+            uiElements.kalDivs.inp.addEventListener('input', (e) => { config.kalDivisions = parseFloat(e.target.value); if (uiElements.kalDivs.val) uiElements.kalDivs.val.innerText = config.kalDivisions.toFixed(1); });
+            uiElements.fogHeight.inp.addEventListener('input', (e) => { config.fogHeight = parseFloat(e.target.value); if (uiElements.fogHeight.val) uiElements.fogHeight.val.innerText = config.fogHeight.toFixed(1); });
+
+            uiElements.grav.chk.addEventListener('change', (e) => {
+                config.gravityOn = e.target.checked;
+                uiElements.grav.inp.disabled = !config.gravityOn;
+            });
+            uiElements.grav.inp.addEventListener('input', (e) => { config.gravity = parseFloat(e.target.value); });
+
+            // Consolidated Checkboxes
+            uiElements.antiGrav.chk.addEventListener('change', (e) => { config.antiGravity = e.target.checked; });
+            uiElements.spin.chk.addEventListener('change', (e) => { config.spinReverse = e.target.checked; });
+            uiElements.audioSpin.chk.addEventListener('change', (e) => { config.audioSpin = e.target.checked; });
+
+            // Toggles
+            uiElements.sphere.chk.addEventListener('change', (e) => { config.showSphere = e.target.checked; });
+            uiElements.space.chk.addEventListener('change', (e) => { config.showSpace = e.target.checked; });
+            uiElements.bassPeak.chk.addEventListener('change', (e) => { config.bassPeakMode = e.target.checked; });
+            uiElements.kaleido.chk.addEventListener('change', (e) => { config.kaleidoscope = e.target.checked; });
+
+            // 360 CAM
+            uiElements.cam360.chk.addEventListener('change', (e) => { config.allow360 = e.target.checked; });
+
+            // VORTEX TOGGLE
+            uiElements.vortex.chk.addEventListener('change', (e) => { config.vortexOn = e.target.checked; });
+
+            // SAMPLER TOGGLE
+            uiElements.sampler.chk.addEventListener('change', (e) => {
+                config.showSampler = e.target.checked;
+                const sGrid = document.getElementById('sampler-container');
+                if (config.showSampler) sGrid.classList.remove('hidden');
+                else sGrid.classList.add('hidden');
+            });
+
+            // PALETTE SWITCHER
+            uiElements.palette.btn.addEventListener('click', () => {
+                config.paletteIndex = (config.paletteIndex + 1) % PALETTES.length;
+                const pName = PALETTES[config.paletteIndex].name;
+                uiElements.palette.val.innerText = pName;
+                config.autoRainbow = (pName === "RAINBOW");
+            });
+
+            // GRAYSCALE TOGGLE
+            uiElements.grayscale.btn.addEventListener('click', () => {
+                config.grayscale = !config.grayscale;
+                if (config.grayscale) {
+                    document.body.classList.add('grayscale-mode');
+                    uiElements.grayscale.btn.classList.add('active');
+                } else {
+                    document.body.classList.remove('grayscale-mode');
+                    uiElements.grayscale.btn.classList.remove('active');
+                }
+            });
+
+            // SHAPE SELECTOR (UPDATED TO SAVE TO CONFIG)
+            uiElements.shape.sel.addEventListener('change', (e) => {
+                config.shapeType = e.target.value;
+                updateMainShape(config.shapeType);
+            });
+
+            // SIDEBAR COLLAPSE LOGIC
+            const sidebar = document.getElementById('controls-sidebar');
+            const header = document.getElementById('controls-header');
+            const arrow = header.querySelector('.arrow');
+
+            header.addEventListener('click', () => {
+                sidebar.classList.toggle('collapsed');
+                if (sidebar.classList.contains('collapsed')) {
+                    arrow.style.transform = 'rotate(-90deg)';
+                } else {
+                    arrow.style.transform = 'rotate(0deg)';
+                }
+            });
+
+            // SPACEBAR TOGGLE
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    sidebar.classList.toggle('collapsed');
+                    if (sidebar.classList.contains('collapsed')) {
+                        document.body.style.cursor = 'none';
+                        arrow.style.transform = 'rotate(-90deg)';
+                    } else {
+                        document.body.style.cursor = 'default';
+                        arrow.style.transform = 'rotate(0deg)';
+                    }
+                    setTimeout(resize, 350);
+                }
+            });
+
+            class AudioEngine {
+                constructor() {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    this.analyser = this.ctx.createAnalyser();
+                    this.analyser.fftSize = 2048;
+                    this.analyser.smoothingTimeConstant = 0.85;
+                    this.bufferLength = this.analyser.frequencyBinCount;
+                    this.dataArray = new Uint8Array(this.bufferLength);
+                    this.waveArray = new Uint8Array(this.bufferLength);
+                    this.source = null;
+                    this.audioBuffer = null;
+                    this.isMic = false;
+                    this.metrics = { bass: 0, mid: 0, treble: 0, centroid: 0, tonality: 0, amplitude: 0 };
+                    this.isInit = false;
+
+                    // NEW: Master Gain for Volume Control
+                    this.gainNode = this.ctx.createGain();
+                    this.gainNode.connect(this.ctx.destination);
+                    this.gainNode.gain.value = 0.5;
+                }
+
+                async initMic() {
+                    if (this.source && !this.isMic) {
+                        try { this.source.stop(); } catch (e) { }
+                        this.source.disconnect();
+                    }
+                    try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                        this.source = this.ctx.createMediaStreamSource(stream);
+                        this.source.connect(this.analyser);
+                        // Mic doesn't connect to destination/gainNode to avoid feedback
+                        this.isMic = true;
+                        this.isInit = true;
+                        if (this.ctx.state === 'suspended') this.ctx.resume();
+                        return true;
+                    } catch (e) {
+                        console.error("Mic Init Failed", e);
+                        alert("Microphone access denied.");
+                        return false;
+                    }
+                }
+
+                async initFile(file) {
+                    try {
+                        const arrayBuffer = await file.arrayBuffer();
+                        this.audioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
+                        this.isMic = false;
+                        this.play();
+                        this.isInit = true;
+                        return true;
+                    } catch (e) {
+                        console.error("File Init Failed", e);
+                        alert("Error playing audio file.");
+                        return false;
+                    }
+                }
+
+                play() {
+                    if (this.ctx.state === 'suspended') { this.ctx.resume(); }
+                    if (this.isMic) return;
+                    if (!this.source || this.isMic) { this.createSource(); }
+                }
+
+                createSource() {
+                    if (this.source) { try { this.source.stop(); } catch (e) { } this.source.disconnect(); }
+                    this.source = this.ctx.createBufferSource();
+                    this.source.buffer = this.audioBuffer;
+                    this.source.loop = true;
+                    this.source.connect(this.analyser);
+                    // UPDATED: Connect to GainNode instead of Destination directly
+                    this.source.connect(this.gainNode);
+                    this.source.start(0);
+                }
+
+                pause() { if (this.ctx.state === 'running') { this.ctx.suspend(); } }
+
+                stop() {
+                    if (this.isMic) return;
+                    if (this.source) { try { this.source.stop(); } catch (e) { } this.source = null; }
+                }
+
+                // NEW: Play One-Shot Sample
+                playBuffer(buffer) {
+                    if (this.ctx.state === 'suspended') this.ctx.resume();
+                    const src = this.ctx.createBufferSource();
+                    src.buffer = buffer;
+                    src.connect(this.analyser);
+                    src.connect(this.gainNode); // Use master volume
+                    src.start(0);
+                }
+
+                setupAnalyser() {
+                    this.analyser = this.ctx.createAnalyser();
+                    this.analyser.fftSize = 2048;
+                    this.analyser.smoothingTimeConstant = 0.85;
+                    this.bufferLength = this.analyser.frequencyBinCount;
+                    this.dataArray = new Uint8Array(this.bufferLength);
+                    this.waveArray = new Uint8Array(this.bufferLength);
+                    this.isInit = true;
+                }
+
+                update() {
+                    if (!this.isInit) return;
+                    this.analyser.getByteFrequencyData(this.dataArray);
+                    this.analyser.getByteTimeDomainData(this.waveArray);
+                    let sum = 0, weightedSum = 0, maxAmp = 0;
+                    let bassSum = 0, bassCount = 0, midSum = 0, midCount = 0, trebleSum = 0, trebleCount = 0;
+                    const nyquist = this.ctx.sampleRate / 2;
+                    const binSize = nyquist / this.bufferLength;
+
+                    for (let i = 0; i < this.bufferLength; i++) {
+                        const val = this.dataArray[i];
+                        const freq = i * binSize;
+                        sum += val;
+                        weightedSum += (i * val);
+                        if (val > maxAmp) maxAmp = val;
+                        if (freq < 150) { bassSum += val; bassCount++; }
+                        else if (freq < 2000) { midSum += val; midCount++; }
+                        else { trebleSum += val; trebleCount++; }
+                    }
+
+                    this.metrics.centroid = sum > 0 ? (weightedSum / sum) / this.bufferLength : 0;
+                    const avg = sum / this.bufferLength;
+                    this.metrics.tonality = maxAmp > 0 ? (maxAmp - avg) / 255 : 0;
+                    this.metrics.bass = bassCount > 0 ? (bassSum / bassCount) / 255 : 0;
+                    this.metrics.mid = midCount > 0 ? (midSum / midCount) / 255 : 0;
+                    this.metrics.treble = trebleCount > 0 ? (trebleSum / trebleCount) / 255 : 0;
+                    this.metrics.amplitude = avg / 255;
+                }
+            }
+
+            // --- SAMPLER LOGIC ---
+            const samplerGrid = document.getElementById('sampler-grid');
+            const btnClearSample = document.getElementById('btn-clear-sample');
+            const inpSample = document.getElementById('inp-sample');
+            const sampleBuffers = new Array(16).fill(null);
+            let selectedPadIndex = -1;
+
+            // Define keyboard mappings
+            const keyMap = {
+                '1': 0, '2': 1, '3': 2, '4': 3,
+                'q': 4, 'w': 5, 'e': 6, 'r': 7,
+                'a': 8, 's': 9, 'd': 10, 'f': 11,
+                'z': 12, 'x': 13, 'c': 14, 'v': 15
+            };
+
+            // Create 16 pads
+            const labels = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
+
+            for (let i = 0; i < 16; i++) {
+                const pad = document.createElement('div');
+                pad.className = 'sample-pad';
+                pad.innerText = labels[i]; // Use Key labels
+                pad.dataset.index = i;
+
+                pad.addEventListener('click', () => {
+                    const idx = parseInt(pad.dataset.index);
+
+                    // UI Selection Logic
+                    document.querySelectorAll('.sample-pad').forEach(p => p.classList.remove('selected'));
+                    pad.classList.add('selected');
+                    selectedPadIndex = idx;
+
+                    if (sampleBuffers[idx]) {
+                        // Play if loaded
+                        audio.playBuffer(sampleBuffers[idx]);
+                        // Visual feedback
+                        pad.classList.add('playing');
+                        setTimeout(() => pad.classList.remove('playing'), 150);
+                    } else {
+                        // Upload if empty
+                        inpSample.click();
+                    }
+                });
+
+                samplerGrid.appendChild(pad);
+            }
+
+            // KEYBOARD LISTENER
+            window.addEventListener('keydown', (e) => {
+                if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+                const key = e.key.toLowerCase();
+                if (keyMap.hasOwnProperty(key)) {
+                    const idx = keyMap[key];
+                    const pad = samplerGrid.children[idx];
+
+                    if (pad && sampleBuffers[idx]) {
+                        // Only trigger if loaded to prevent accidental file dialogs
+                        pad.click();
+                    }
+                }
+            });
+
+            // Handle File Upload
+            inpSample.addEventListener('change', async (e) => {
+                if (e.target.files.length > 0 && selectedPadIndex !== -1) {
+                    const file = e.target.files[0];
+                    try {
+                        const arrayBuffer = await file.arrayBuffer();
+                        const audioBuffer = await audio.ctx.decodeAudioData(arrayBuffer);
+                        sampleBuffers[selectedPadIndex] = audioBuffer;
+
+                        // Update UI
+                        const pad = samplerGrid.children[selectedPadIndex];
+                        if (pad) pad.classList.add('loaded');
+
+                    } catch (err) {
+                        console.error("Sample Load Failed", err);
+                        alert("Error loading audio sample");
+                    }
+                }
+                // Reset
+                inpSample.value = '';
+            });
+
+            // Handle Clear Sample
+            if (btnClearSample) {
+                btnClearSample.addEventListener('click', () => {
+                    if (selectedPadIndex !== -1 && sampleBuffers[selectedPadIndex]) {
+                        // Clear the buffer
+                        sampleBuffers[selectedPadIndex] = null;
+
+                        // Update UI
+                        const pad = samplerGrid.children[selectedPadIndex];
+                        if (pad) {
+                            pad.classList.remove('loaded');
+                            // Flash red briefly to indicate clear
+                            pad.style.borderColor = "#ff0055";
+                            setTimeout(() => { pad.style.borderColor = ""; }, 200);
+                        }
+                    }
+                });
+            }
+
+            // --- THREE.JS SETUP ---
+            const scene = new THREE.Scene();
+            const fadeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+            const fadeScene = new THREE.Scene();
+            const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight);
+            const kaleidoScene = new THREE.Scene();
+            const kaleidoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+            const renderer = new THREE.WebGLRenderer({
+                canvas: document.getElementById('canvas-3d'),
+                antialias: true,
+                preserveDrawingBuffer: true,
+                alpha: false
+            });
+            renderer.autoClear = false;
+            renderer.autoClearColor = false;
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+
+            const ambientLight = new THREE.AmbientLight(0x333333);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+            dirLight.position.set(10, 10, 10);
+            scene.add(dirLight);
+            const pointLight = new THREE.PointLight(0xff0055, 2, 50);
+            pointLight.position.set(0, 0, 0);
+            scene.add(pointLight);
+
+            const fadeMaterial = new THREE.MeshBasicMaterial({
+                color: 0x000000,
+                transparent: true,
+                opacity: 0.1,
+                depthTest: false,
+                depthWrite: false
+            });
+            const fadePlane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fadeMaterial);
+            fadeScene.add(fadePlane);
+
+            const kaleidoUniforms = {
+                tDiffuse: { value: null },
+                uDivisions: { value: 2.0 }
+            };
+            const kaleidoMat = new THREE.ShaderMaterial({
+                uniforms: kaleidoUniforms,
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform sampler2D tDiffuse;
+                    uniform float uDivisions;
+                    varying vec2 vUv;
+                    #define PI 3.14159265359
+                    void main() {
+                        vec2 uv = vUv - 0.5;
+                        float r = length(uv);
+                        float a = atan(uv.y, uv.x);
+                        float angleOffset = PI * 0.5;
+                        a += angleOffset;
+                        float segment = PI * 2.0 / uDivisions;
+                        a = mod(a, segment);
+                        a = abs(a - segment * 0.5);
+                        a -= angleOffset;
+                        vec2 newUv = vec2(cos(a), sin(a)) * r + 0.5;
+                        gl_FragColor = texture2D(tDiffuse, newUv);
+                    }
+                `
+            });
+            const kaleidoQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), kaleidoMat);
+            kaleidoScene.add(kaleidoQuad);
+
+            let camRadius = 25;
+            let camTheta = Math.PI / 4;
+            let camPhi = Math.PI / 6;
+            let isDragging = false;
+            let prevMouse = { x: 0, y: 0 };
+
+            // --- INTERACTION STATE ---
+            const mouse = new THREE.Vector2();
+            let worldMouse = new THREE.Vector3(0, 0, 0);
+            const localMouse = new THREE.Vector3();
+
+            const raycaster = new THREE.Raycaster();
+            const floorPlaneMath = new THREE.Plane(new THREE.Vector3(0, 1, 0), 10);
+            const floorIntersect = new THREE.Vector3();
+            const mountainIntersect = new THREE.Vector3(9999, 9999, 9999);
+
+            window.addEventListener('mousedown', (e) => {
+                // Ignore interactions on controls or sampler grid
+                if (e.target.closest('#controls-sidebar') || e.target.closest('#sampler-container')) return;
+                isDragging = true;
+                prevMouse = { x: e.clientX, y: e.clientY };
+            });
+            window.addEventListener('mouseup', () => { isDragging = false; });
+            window.addEventListener('mousemove', (e) => {
+                // MOUSE BLOCKER
+                if (e.target.closest('#controls-sidebar') || e.target.closest('#sampler-container')) return;
+
+                mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+                raycaster.setFromCamera(mouse, camera);
+                raycaster.ray.intersectPlane(floorPlaneMath, floorIntersect);
+                if (mountainMesh) {
+                    const intersects = raycaster.intersectObject(mountainMesh);
+                    if (intersects.length > 0) {
+                        mountainIntersect.copy(intersects[0].point);
+                    } else {
+                        mountainIntersect.copy(raycaster.ray.direction).multiplyScalar(200).add(camera.position);
+                    }
+                }
+                const vec = new THREE.Vector3(mouse.x, mouse.y, 0.5);
+                vec.unproject(camera);
+                const dir = vec.sub(camera.position).normalize();
+                worldMouse = camera.position.clone().add(dir.multiplyScalar(20));
+
+                if (!isDragging) return;
+                const deltaX = e.clientX - prevMouse.x;
+                const deltaY = e.clientY - prevMouse.y;
+                camTheta -= deltaX * 0.005;
+
+                // CAM PHI LOGIC: 360 Check
+                let phiDelta = deltaY * 0.005;
+                camPhi += phiDelta;
+
+                if (config.allow360) {
+                    // Allow almost full range (avoid absolute 0/PI for lookAt stability)
+                    camPhi = Math.max(0.01, Math.min(Math.PI - 0.01, camPhi));
+                } else {
+                    // Default constrained range
+                    camPhi = Math.max(0.1, Math.min(Math.PI / 2 - 0.1, camPhi));
+                }
+
+                prevMouse = { x: e.clientX, y: e.clientY };
+            });
+            window.addEventListener('wheel', (e) => {
+                // UPDATED: Block zoom if scrolling over controls or sampler
+                if (e.target.closest('#controls-sidebar') || e.target.closest('#sampler-container')) return;
+
+                camRadius += e.deltaY * 0.05;
+                // INCREASED MAX ZOOM OUT (was 100 -> now 250)
+                camRadius = Math.max(5, Math.min(250, camRadius));
+            });
+
+            // --- OBJECTS ---
+            const skyGeo = new THREE.SphereGeometry(400, 32, 32);
+            const skyUniforms = {
+                uTime: { value: 0.0 },
+                uColor: { value: new THREE.Color(0x000000) },
+                uBass: { value: 0.0 },
+                uTreble: { value: 0.0 }
+            };
+            const skyMat = new THREE.ShaderMaterial({
+                uniforms: skyUniforms,
+                side: THREE.BackSide,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                depthWrite: false,
+                vertexShader: `
+                    varying vec2 vUv; varying vec3 vPos;
+                    void main() { vUv = uv; vPos = position; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }
+                `,
+                fragmentShader: `
+                    uniform float uTime; uniform vec3 uColor; uniform float uBass; uniform float uTreble; varying vec2 vUv; varying vec3 vPos;
+                    float hash(vec3 p) { p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+                    float noise(in vec3 x) {
+                        vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
+                        return mix(mix(mix(hash(i+vec3(0,0,0)), hash(i+vec3(1,0,0)),f.x), mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)),f.x),f.y),
+                                   mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)),f.x), mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+                    }
+                    float fbm(vec3 p) { float f=0.0; float w=0.5; for(int i=0;i<5;i++){ f+=w*noise(p); p*=2.0; w*=0.5; } return f; }
+                    void main() {
+                        float starNoise = hash(floor(vPos * 1.5)); float star = step(0.998, starNoise); 
+                        float twinkle = sin(uTime * 5.0 + starNoise * 100.0) * 0.5 + 0.5;
+                        vec3 starColor = vec3(star) * twinkle * (1.0 + uTreble * 2.0);
+                        vec3 p = vPos * 0.01; float n = fbm(p + uTime * 0.05); float n2 = fbm(p * 2.0 - uTime * 0.02);
+                        float cloud = smoothstep(0.4, 0.8, n * n2); vec3 nebulaColor = uColor * cloud * (0.5 + uBass);
+                        gl_FragColor = vec4(starColor + nebulaColor, 1.0);
+                    }
+                `
+            });
+            const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+            scene.add(skyMesh);
+
+            const bassHistoryData = new Float32Array(128);
+            const bassHistoryTexture = new THREE.DataTexture(bassHistoryData, 128, 1, THREE.RedFormat, THREE.FloatType);
+            bassHistoryTexture.magFilter = THREE.LinearFilter;
+            bassHistoryTexture.minFilter = THREE.LinearFilter;
+
+            const mountainGeo = new THREE.CylinderGeometry(150, 250, 80, 64, 10, true);
+            const mPos = mountainGeo.attributes.position;
+            for (let i = 0; i < mPos.count; i++) {
+                const x = mPos.getX(i); const y = mPos.getY(i); const z = mPos.getZ(i);
+                if (y > -35) { const noise = Math.sin(x * 0.05) * Math.cos(z * 0.05) * 20 + Math.sin(x * 0.2) * 5; mPos.setY(i, y + noise); }
+            }
+            mountainGeo.computeVertexNormals();
+
+            const mountainUniforms = {
+                uTime: { value: 0.0 }, uColor: { value: new THREE.Color(0x000000) }, uBass: { value: 0.0 }, uMid: { value: 0.0 },
+                uMouse: { value: new THREE.Vector3(0, 0, 0) }, tBassHistory: { value: bassHistoryTexture }, uBassPeakMode: { value: 0.0 },
+                uSens: { value: 3.0 },
+                uFogLevel: { value: 0.0 } // NEW: Fog Height for Mountains
+            };
+
+            const mountainMat = new THREE.ShaderMaterial({
+                uniforms: mountainUniforms, side: THREE.BackSide,
+                vertexShader: `
+                    varying vec2 vUv; varying float vY; uniform float uBass; uniform vec3 uMouse; uniform sampler2D tBassHistory; uniform float uBassPeakMode; uniform float uSens;
+                    void main() {
+                        vUv = uv; vec4 pos = vec4(position, 1.0);
+                        float baseHeight = pos.y; float historyVal = texture2D(tBassHistory, vec2(vUv.x, 0.5)).r;
+                        if(uBassPeakMode > 0.5 && pos.y > -30.0) {
+                            float sharpVal = pow(historyVal, 0.8); float graphHeight = -30.0 + (sharpVal * (uSens * 60.0)); pos.y = mix(pos.y, graphHeight, 0.95);
+                        } else {
+                            float growth = 1.0 + (uBass * uSens); if(pos.y > -30.0) { pos.y *= growth; }
+                        }
+                        vec4 worldPos = modelMatrix * pos; float dMouse = distance(worldPos.xyz, uMouse); float influence = smoothstep(40.0, 0.0, dMouse); 
+                        vec3 dir = normalize(uMouse - worldPos.xyz); worldPos.xyz += dir * influence * 15.0; 
+                        vY = pos.y; gl_Position = projectionMatrix * viewMatrix * worldPos;
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec3 uColor; uniform float uBass; uniform float uMid; varying float vY; uniform float uBassPeakMode;
+                    uniform float uFogLevel; // NEW Uniform
+                    
+                    void main() {
+                        // Base mountain gradient
+                        float h = smoothstep(-40.0, 120.0, vY); 
+                        vec3 darkBase = vec3(0.01, 0.01, 0.02);
+                        vec3 activeColor = uColor; 
+                        activeColor += vec3(sin(uMid), cos(uMid), sin(uMid*0.5)) * 0.2;
+                        vec3 peakColor = activeColor * (1.0 + uBass * 4.0); 
+                        
+                        if(uBassPeakMode > 0.5) { h = pow(h, 0.5); }
+                        vec3 color = mix(darkBase, peakColor, h); 
+                        float glow = smoothstep(0.7, 1.0, h) * uBass * 2.0;
+                        color += vec3(1.0, 1.0, 1.0) * glow; 
+                        
+                        // --- FOG LOGIC ---
+                        // Mix mountain color with grey fog based on height (vY) and slider (uFogLevel)
+                        // Fog starts from bottom (-50) up to uFogLevel
+                        float fogFactor = smoothstep(uFogLevel + 20.0, uFogLevel - 20.0, vY);
+                        vec3 fogColor = vec3(0.15, 0.15, 0.18); // Deep Grey/Blue Fog
+                        
+                        // Apply Fog
+                        vec3 finalColor = mix(color, fogColor, fogFactor);
+
+                        gl_FragColor = vec4(finalColor, 1.0);
+                    }
+                `
+            });
+            const mountainMesh = new THREE.Mesh(mountainGeo, mountainMat);
+            mountainMesh.position.y = -10;
+            scene.add(mountainMesh);
+
+            const fogGeo = new THREE.RingGeometry(100, 240, 64, 10);
+            fogGeo.rotateX(-Math.PI / 2);
+            // UPDATED: Replaced uDensity with uHeight
+            const fogUniforms = {
+                uTime: { value: 0.0 },
+                uColor: { value: new THREE.Color(0xaaaaaa) },
+                uMouse: { value: new THREE.Vector3(0, 0, 0) },
+                uHeight: { value: 0.0 }, // New Uniform
+                uTreble: { value: 0.0 }
+            };
+            const fogMat = new THREE.ShaderMaterial({
+                uniforms: fogUniforms, transparent: true,
+                vertexShader: `
+                    varying vec2 vUv; varying vec3 vPos; uniform vec3 uMouse; uniform float uHeight;
+                    void main() {
+                        vUv = uv; vPos = position; vec4 worldPos = modelMatrix * vec4(position, 1.0);
+                        
+                        // MANUAL HEIGHT ADJUSTMENT
+                        worldPos.y += uHeight;
+
+                        // MAGNETIC PULL
+                        float dMouse = distance(worldPos.xyz, uMouse); float influence = smoothstep(50.0, 0.0, dMouse);
+                        worldPos.y += influence * 10.0; 
+                        vec3 dir = normalize(uMouse - worldPos.xyz); worldPos.xz += dir.xz * influence * 5.0;
+                        
+                        gl_Position = projectionMatrix * viewMatrix * worldPos;
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime; uniform vec3 uColor; varying vec2 vUv;
+                    uniform float uTreble;
+                    float random (vec2 st) { return fract(sin(dot(st.xy, vec2(12.9898,78.233)))*43758.5453123); }
+                    float noise (in vec2 st) {
+                        vec2 i = floor(st); vec2 f = fract(st); float a = random(i);
+                        float b = random(i + vec2(1.0, 0.0)); float c = random(i + vec2(0.0, 1.0)); float d = random(i + vec2(1.0, 1.0));
+                        vec2 u = f * f * (3.0 - 2.0 * f); return mix(a, b, u.x) + (c - a)* u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+                    }
+                    void main() {
+                        vec2 uv = vUv * 10.0; 
+                        // Audio Reactive Speed
+                        float speed = 0.2 + (uTreble * 0.2);
+                        float n = noise(uv + uTime * speed); 
+                        float n2 = noise(uv * 2.0 - uTime * (speed * 1.5));
+                        
+                        // Fixed Density + Audio Flash
+                        float alpha = (n + n2) * 0.3 * (1.0 + uTreble * 0.5);
+                        
+                        float dist = distance(vUv, vec2(0.5));
+                        float edgeFade = smoothstep(0.2, 0.3, dist) * (1.0 - smoothstep(0.45, 0.5, dist));
+                        gl_FragColor = vec4(uColor, alpha * edgeFade);
+                    }
+                `
+            });
+            const fogMesh = new THREE.Mesh(fogGeo, fogMat);
+            fogMesh.position.y = -5;
+            scene.add(fogMesh);
+
+            const nodeCount = 150;
+            const geometryNodes = new THREE.BufferGeometry();
+            const nodePositions = new Float32Array(nodeCount * 3);
+            const nodeInitialPositions = new Float32Array(nodeCount * 3);
+            const nodeVelocities = new Float32Array(nodeCount * 3);
+            for (let i = 0; i < nodeCount * 3; i++) {
+                const val = (Math.random() - 0.5) * 25;
+                nodePositions[i] = val; nodeInitialPositions[i] = val; nodeVelocities[i] = 0;
+            }
+            geometryNodes.setAttribute('position', new THREE.BufferAttribute(nodePositions, 3));
+            const materialNodes = new THREE.PointsMaterial({ color: 0x00ccff, size: 0.4, transparent: true, opacity: 0.9 });
+            const nodeSystem = new THREE.Points(geometryNodes, materialNodes);
+            scene.add(nodeSystem);
+
+            let currentGeometry = new THREE.IcosahedronGeometry(4, 6);
+            const sphereMat = new THREE.MeshStandardMaterial({ color: 0x222222, flatShading: true, roughness: 0.4, metalness: 0.6, wireframe: false });
+            let fractalSphere = new THREE.Mesh(currentGeometry, sphereMat);
+            scene.add(fractalSphere);
+            let vertexCount = currentGeometry.attributes.position.count;
+            let noiseOffsets = new Float32Array(vertexCount);
+            let originalSpherePos = new Float32Array(vertexCount * 3);
+            let originalNormals = new Float32Array(vertexCount * 3);
+
+            function initFractalNoise(geo) {
+                geo.computeVertexNormals();
+                vertexCount = geo.attributes.position.count;
+                noiseOffsets = new Float32Array(vertexCount);
+                originalSpherePos = new Float32Array(vertexCount * 3);
+                originalNormals = new Float32Array(vertexCount * 3);
+                for (let i = 0; i < vertexCount; i++) {
+                    const x = geo.attributes.position.getX(i); const y = geo.attributes.position.getY(i); const z = geo.attributes.position.getZ(i);
+                    originalSpherePos[i * 3] = x; originalSpherePos[i * 3 + 1] = y; originalSpherePos[i * 3 + 2] = z;
+                    const nx = geo.attributes.normal.getX(i); const ny = geo.attributes.normal.getY(i); const nz = geo.attributes.normal.getZ(i);
+                    originalNormals[i * 3] = nx; originalNormals[i * 3 + 1] = ny; originalNormals[i * 3 + 2] = nz;
+                    noiseOffsets[i] = Math.sin(x * 2.5) * Math.cos(y * 2.5) * Math.sin(z * 2.5) + Math.sin(x * 5) * 0.5;
+                }
+            }
+            initFractalNoise(currentGeometry);
+            function updateMainShape(shapeType) {
+                scene.remove(fractalSphere); currentGeometry.dispose();
+                switch (shapeType) {
+                    case 'sphere': currentGeometry = new THREE.IcosahedronGeometry(4, 6); break;
+                    case 'pyramid': currentGeometry = new THREE.ConeGeometry(5, 7, 4, 10, false); break; // Solid pyramid
+                    case 'cube': currentGeometry = new THREE.BoxGeometry(6, 6, 6, 8, 8, 8); break;
+                    case 'torus': currentGeometry = new THREE.TorusGeometry(4, 1.5, 32, 100); break; // High res torus
+                }
+                initFractalNoise(currentGeometry);
+                fractalSphere = new THREE.Mesh(currentGeometry, sphereMat);
+                scene.add(fractalSphere);
+            }
+            uiElements.shape.sel.addEventListener('change', (e) => { updateMainShape(e.target.value); });
+
+            const floorGeo = new THREE.PlaneGeometry(150, 150, 150, 150);
+            const floorUniforms = {
+                uTime: { value: 0.0 }, uBass: { value: 0.0 }, uMid: { value: 0.0 }, uTreble: { value: 0.0 },
+                uScale: { value: 3.0 }, uPattern: { value: 0.2 }, uVortexSize: { value: 40.0 },
+                uMouse: { value: new THREE.Vector2(9999, 9999) }, uColorB: { value: new THREE.Color(0x00ff9d) },
+                uVortexDensity: { value: config.vortexDensity },
+                uVortexOn: { value: config.vortexOn ? 1.0 : 0.0 },
+                // NEW: Dynamic Floor Radius Uniform
+                uFloorRadius: { value: 75.0 }
+            };
+            const floorShaderMat = new THREE.ShaderMaterial({
+                uniforms: floorUniforms, transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
+                vertexShader: `
+                    varying vec2 vUv; varying float vDist; varying vec3 vPos; uniform vec2 uMouse; uniform float uVortexSize;
+                    // ADDED: Density uniform in Vertex Shader
+                    uniform float uVortexDensity;
+                    // NEW: Toggle uniform
+                    uniform float uVortexOn;
+                    // NEW: Dynamic Radius Uniform
+                    uniform float uFloorRadius;
+
+                    void main() {
+                        vUv = uv; vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                        vPos = worldPosition.xyz; 
+                        // MODIFIED: Use dynamic radius for edge fade calc
+                        vDist = length(worldPosition.xz) / uFloorRadius; 
+                        
+                        float dCenter = distance(worldPosition.xz, vec2(0.0));
+                        float influence = smoothstep(uVortexSize, 0.0, dCenter); 
+                        vec3 modifiedPos = position; 
+                        // MODIFIED: Apply density to depth deformation + Toggle check
+                        modifiedPos.z -= influence * 20.0 * uVortexDensity * uVortexOn; 
+                        float dMouse = distance(worldPosition.xz, uMouse);
+                        float mouseInf = smoothstep(15.0, 0.0, dMouse);
+                        modifiedPos.z -= mouseInf * 5.0; 
+                        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(modifiedPos, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    varying vec2 vUv; varying float vDist; varying vec3 vPos;
+                    uniform float uTime; uniform float uBass; uniform float uMid; uniform float uTreble;
+                    uniform float uScale; uniform float uPattern; uniform float uVortexSize; uniform vec2 uMouse; uniform vec3 uColorB;
+                    // ADDED: Density uniform in Fragment Shader
+                    uniform float uVortexDensity;
+                    // NEW: Toggle uniform
+                    uniform float uVortexOn;
+                    
+                    vec2 rotateUV(vec2 uv, float rotation, vec2 mid) {
+                        return vec2(cos(rotation)*(uv.x-mid.x)+sin(rotation)*(uv.y-mid.y)+mid.x, cos(rotation)*(uv.y-mid.y)-sin(rotation)*(uv.x-mid.x)+mid.y);
+                    }
+                    float random(vec2 st) { return fract(sin(dot(st.xy, vec2(12.9898,78.233))) * 43758.5453123); }
+                    float noise(vec2 st) {
+                        vec2 i = floor(st); vec2 f = fract(st); float a = random(i);
+                        float b = random(i + vec2(1.0, 0.0)); float c = random(i + vec2(0.0, 1.0)); float d = random(i + vec2(1.0, 1.0));
+                        vec2 u = f * f * (3.0 - 2.0 * f);
+                        return mix(a, b, u.x) + (c - a)* u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+                    }
+                    void main() {
+                        float dCenter = distance(vPos.xz, vec2(0.0));
+                        float swirlStrength = smoothstep(uVortexSize, 0.0, dCenter);
+                        
+                        // MODIFIED: Apply Density to Angle + Toggle check
+                        float angle = swirlStrength * (uTime * 2.0 + 5.0) * uVortexDensity * uVortexOn;
+                        
+                        vec2 twistedUV = rotateUV(vUv, angle, vec2(0.5));
+                        vec2 uv = twistedUV - 0.5; float d = length(uv);
+                        float ringFreq = 20.0 + (uScale * 10.0);
+                        float distortion = sin(uv.x * 20.0 + uTime) * uMid * 0.1;
+                        float noiseField = noise(uv * 10.0 + uTime * 0.5);
+                        float wave = sin((d + distortion) * ringFreq - uTime * 2.0 + (noiseField * uPattern * 5.0));
+                        float intensity = smoothstep(0.8, 0.95, wave);
+                        vec3 glow = uColorB * 0.2; vec3 ringColor = uColorB * intensity;
+                        
+                        // MODIFIED: Core hole logic based on toggle
+                        // If uVortexOn is 0.0, dynamicVoid is ignored and we use 1.0 (solid)
+                        float dynamicVoid = smoothstep(2.0, uVortexSize * 0.6, dCenter);
+                        float voidCore = mix(1.0, dynamicVoid, uVortexOn);
+
+                        vec3 finalColor = (glow + ringColor) * voidCore;
+                        float edgeGlow = (1.0 - voidCore) * smoothstep(0.0, 0.2, voidCore) * 4.0;
+                        finalColor += uColorB * edgeGlow;
+                        float alpha = (1.0 - smoothstep(0.5, 1.0, vDist));
+                        float brightness = 0.3 + (uBass * 0.7);
+                        gl_FragColor = vec4(finalColor * brightness, alpha);
+                    }
+                `
+            });
+            const floorPlane = new THREE.Mesh(floorGeo, floorShaderMat);
+            floorPlane.rotation.x = -Math.PI / 2; floorPlane.position.y = -10;
+            scene.add(floorPlane);
+
+            const maxParticles = 1500; const groupCount = maxParticles / 3;
+            const geoIco = new THREE.IcosahedronGeometry(0.4, 0);
+            const geoTetra = new THREE.TetrahedronGeometry(0.4);
+            const geoOcta = new THREE.OctahedronGeometry(0.3);
+            const matParticles = new THREE.MeshStandardMaterial({ color: 0xffcc00, roughness: 0.4, metalness: 0.6, flatShading: true });
+            const meshIco = new THREE.InstancedMesh(geoIco, matParticles, groupCount);
+            const meshTetra = new THREE.InstancedMesh(geoTetra, matParticles, groupCount);
+            const meshOcta = new THREE.InstancedMesh(geoOcta, matParticles, groupCount);
+            scene.add(meshIco); scene.add(meshTetra); scene.add(meshOcta);
+            const pPos = new Float32Array(maxParticles * 3);
+            const pRot = new Float32Array(maxParticles * 3);
+            const dummy = new THREE.Object3D();
+            for (let i = 0; i < maxParticles; i++) {
+                const ix = i * 3;
+                pPos[ix] = (Math.random() - 0.5) * 80; pPos[ix + 1] = (Math.random() - 0.5) * 60; pPos[ix + 2] = (Math.random() - 0.5) * 80;
+                pRot[ix] = (Math.random() - 0.5) * 0.05; pRot[ix + 1] = (Math.random() - 0.5) * 0.05; pRot[ix + 2] = (Math.random() - 0.5) * 0.05;
+            }
+            let rainbowTime = 0;
+            function updateOrganicParticles(time, m) {
+                const activeCount = Math.floor(config.density * maxParticles);
+                const perMesh = Math.floor(activeCount / 3);
+                meshIco.count = perMesh; meshTetra.count = perMesh; meshOcta.count = perMesh;
+                const scaleBase = 1.0 + (m.treble * 1.5);
+                let meshIndex = 0; let currentMesh = meshIco;
+                let baseHue = PALETTES[config.paletteIndex].base;
+                let hueRange = PALETTES[config.paletteIndex].range;
+                if (config.autoRainbow) { rainbowTime += 0.001; baseHue = (baseHue + rainbowTime) % 1.0; }
+                const centroidEffect = Math.min(1.0, m.centroid * 3.0);
+                const targetHue = (baseHue + (centroidEffect * hueRange)) % 1.0;
+                for (let i = 0; i < activeCount; i++) {
+                    const ix = i * 3;
+                    if (i < perMesh) { currentMesh = meshIco; meshIndex = i; }
+                    else if (i < perMesh * 2) { currentMesh = meshTetra; meshIndex = i - perMesh; }
+                    else { currentMesh = meshOcta; meshIndex = i - (perMesh * 2); }
+
+                    if (config.gravityOn) {
+                        if (config.antiGravity) {
+                            pPos[ix + 1] += (config.gravity * 0.5) + (m.treble * 0.05);
+                            if (pPos[ix + 1] > 40) {
+                                pPos[ix + 1] = -40;
+                                const angle = Math.random() * Math.PI * 2; const r = Math.sqrt(Math.random()) * config.particleRadius;
+                                pPos[ix] = Math.cos(angle) * r; pPos[ix + 2] = Math.sin(angle) * r;
+                            }
+                        } else {
+                            pPos[ix + 1] -= (config.gravity * 0.5) + (m.bass * 0.05);
+                            if (pPos[ix + 1] < -40) {
+                                pPos[ix + 1] = 40;
+                                const angle = Math.random() * Math.PI * 2; const r = Math.sqrt(Math.random()) * config.particleRadius;
+                                pPos[ix] = Math.cos(angle) * r; pPos[ix + 2] = Math.sin(angle) * r;
+                            }
+                        }
+                    } else {
+                        pPos[ix] += Math.sin(time * 0.5 + i) * 0.02; pPos[ix + 1] += Math.cos(time * 0.3 + i) * 0.02;
+                        const distSq = pPos[ix] * pPos[ix] + pPos[ix + 2] * pPos[ix + 2];
+                        const radSq = config.particleRadius * config.particleRadius;
+                        if (distSq > radSq) {
+                            const angle = Math.atan2(pPos[ix + 2], pPos[ix]);
+                            pPos[ix] = Math.cos(angle) * config.particleRadius * 0.95; pPos[ix + 2] = Math.sin(angle) * config.particleRadius * 0.95;
+                        }
+                    }
+                    const dx = pPos[ix] - worldMouse.x; const dy = pPos[ix + 1] - worldMouse.y; const dz = pPos[ix + 2] - worldMouse.z;
+                    const dSq = dx * dx + dy * dy + dz * dz;
+                    if (dSq < 80) {
+                        const force = (config.mouseForce * 2) / (dSq + 0.1);
+                        pPos[ix] += dx * force * 0.05; pPos[ix + 1] += dy * force * 0.05; pPos[ix + 2] += dz * force * 0.05;
+                    }
+                    dummy.position.set(pPos[ix] * config.dispersion, pPos[ix + 1] * config.dispersion, pPos[ix + 2] * config.dispersion);
+                    dummy.rotation.x += pRot[ix] + (m.bass * 0.1); dummy.rotation.y += pRot[ix + 1]; dummy.rotation.z += pRot[ix + 2];
+                    const s = scaleBase + (Math.sin(time * 2 + i) * 0.2);
+                    dummy.scale.set(s, s, s);
+                    dummy.updateMatrix();
+                    currentMesh.setMatrixAt(meshIndex, dummy.matrix);
+                }
+                meshIco.instanceMatrix.needsUpdate = true; meshTetra.instanceMatrix.needsUpdate = true; meshOcta.instanceMatrix.needsUpdate = true;
+                matParticles.color.setHSL(targetHue, 0.9, 0.5);
+                return targetHue;
+            }
+
+            const canvas2d = document.getElementById('canvas-hud');
+            const ctx2d = canvas2d.getContext('2d');
+            let canvasWidth, canvasHeight;
+            function resize() {
+                const container = document.getElementById('visualizer-container');
+                if (container) {
+                    canvasWidth = container.clientWidth;
+                    canvasHeight = container.clientHeight;
+                    canvas2d.width = canvasWidth; canvas2d.height = canvasHeight;
+                    renderer.setSize(canvasWidth, canvasHeight);
+                    renderTarget.setSize(canvasWidth, canvasHeight); // Resize target
+                    camera.aspect = canvasWidth / canvasHeight; camera.updateProjectionMatrix();
+                }
+            }
+            window.addEventListener('resize', resize);
+            resize();
+            const history = { bass: new Array(128).fill(0), centroid: [], maxLen: 128 };
+
+            function applyPhysics(posArray, velArray, anchorArray, count, metrics, time) {
+                for (let i = 0; i < count; i++) {
+                    const ix = i * 3;
+                    const baseX = anchorArray[ix] * config.dispersion; const baseY = anchorArray[ix + 1] * config.dispersion; const baseZ = anchorArray[ix + 2] * config.dispersion;
+                    const targetX = baseX + (Math.sin(time + i) * metrics.mid * 5); const targetY = baseY + (Math.cos(time + i) * metrics.mid * 5); const targetZ = baseZ + (Math.sin(time * 2 + i) * metrics.treble * 2);
+                    let vx = velArray[ix], vy = velArray[ix + 1], vz = velArray[ix + 2];
+                    const k = 0.05;
+                    vx += (targetX - posArray[ix]) * k; vy += (targetY - posArray[ix + 1]) * k; vz += (targetZ - posArray[ix + 2]) * k;
+                    if (config.gravityOn) {
+                        if (config.antiGravity) {
+                            vy += config.gravity; if (posArray[ix + 1] > 20) { vy *= -0.6; posArray[ix + 1] = 20; }
+                        } else {
+                            vy -= config.gravity; if (posArray[ix + 1] < -20) { vy *= -0.6; posArray[ix + 1] = -20; }
+                        }
+                    }
+                    const dx = posArray[ix] - worldMouse.x; const dy = posArray[ix + 1] - worldMouse.y; const dz = posArray[ix + 2] - worldMouse.z;
+                    if (dx * dx + dy * dy + dz * dz < 50) {
+                        const force = config.mouseForce / (dx * dx + dy * dy + dz * dz + 0.1);
+                        vx += dx * force; vy += dy * force; vz += dz * force;
+                    }
+                    posArray[ix] += vx * 0.92; posArray[ix + 1] += vy * 0.92; posArray[ix + 2] += vz * 0.92;
+                    velArray[ix] = vx * 0.92; velArray[ix + 1] = vy * 0.92; velArray[ix + 2] = vz * 0.92;
+                }
+            }
+
+            function drawHUD(m, hue) {
+                const cTheme = `hsl(${hue * 360}, 100%, 50%)`;
+                history.bass.push(m.bass);
+                if (history.bass.length > history.maxLen) history.bass.shift();
+                history.centroid.push({ x: m.centroid, y: m.amplitude });
+                if (history.centroid.length > 50) history.centroid.shift();
+
+                const listX = 20; const listY = 30;
+                ctx2d.font = "10px Courier New"; ctx2d.fillStyle = cTheme;
+                const labels = [`HZ_BASS: ${(m.bass * 100).toFixed(1)}`, `HZ_MID : ${(m.mid * 100).toFixed(1)}`, `CENTROID : ${m.centroid.toFixed(3)}`, `TONALITY : ${m.tonality.toFixed(3)}`, `AMP_RMS  : ${m.amplitude.toFixed(3)}`];
+                labels.forEach((txt, i) => { const offsetX = Math.random() > 0.98 ? 2 : 0; ctx2d.fillText(txt, listX + offsetX, listY + (i * 15)); });
+
+                const specX = 20; const specY = 120; const specW = 220; const specH = 80;
+                drawRectFrame(ctx2d, specX, specY, specW, specH, "SPECTRAL MATRIX", cTheme);
+                const bars = 32; const rows = 12; const pad = 2; const cellW = (specW - 10) / bars; const cellH = (specH - 20) / rows;
+                const freqData = audio.dataArray; const step = Math.floor(audio.bufferLength / bars);
+                for (let i = 0; i < bars; i++) {
+                    let val = 0; for (let j = 0; j < step; j++) { val += freqData[i * step + j]; }
+                    val = val / step; const percent = val / 255; const activeDots = Math.floor(percent * rows);
+                    for (let r = 0; r < rows; r++) {
+                        if (r < activeDots) {
+                            const localHue = (hue + (i / bars) * 0.2) % 1.0;
+                            ctx2d.fillStyle = `hsla(${localHue * 360}, 100%, 50%, 0.8)`;
+                            const bx = specX + 5 + (i * cellW); const by = (specY + specH - 5) - ((r + 1) * cellH);
+                            ctx2d.fillRect(bx, by, cellW - pad, cellH - pad);
+                        }
+                    }
+                }
+
+                const mapX = 20; const mapY = 220; const mapW = 220; const mapH = 100;
+                drawRectFrame(ctx2d, mapX, mapY, mapW, mapH, "DRUMS - TONE MAP", cTheme);
+                history.centroid.forEach((p, i) => {
+                    const alpha = i / history.centroid.length; const px = mapX + (p.x * mapW); const py = (mapY + mapH) - (p.y * mapH);
+                    ctx2d.beginPath(); ctx2d.fillStyle = `hsla(${hue * 360}, 100%, 50%, ${alpha})`; ctx2d.arc(px, py, 2, 0, Math.PI * 2); ctx2d.fill();
+                });
+
+                const evoX = 20; const evoY = 340; const evoW = 220; const evoH = 100;
+                drawRectFrame(ctx2d, evoX, evoY, evoW, evoH, "BASS - TONE EVOLUTION", cTheme);
+                ctx2d.beginPath(); ctx2d.strokeStyle = cTheme; ctx2d.lineWidth = 2;
+                for (let i = 0; i < history.bass.length; i++) {
+                    const x = evoX + (i / history.maxLen) * evoW; const y = (evoY + evoH) - (history.bass[i] * evoH) - (i * 0.2);
+                    if (i === 0) ctx2d.moveTo(x, y); else ctx2d.lineTo(x, y);
+                }
+                ctx2d.stroke();
+            }
+
+            function drawRectFrame(ctx, x, y, w, h, label, color) {
+                ctx.strokeStyle = '#333'; ctx.strokeRect(x, y, w, h);
+                ctx.fillStyle = '#fff'; ctx.font = "10px Courier New"; ctx.fillText(label, x, y - 8);
+                ctx.strokeStyle = color || '#00ff9d';
+                ctx.beginPath(); ctx.moveTo(x, y + 10); ctx.lineTo(x, y); ctx.lineTo(x + 10, y); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(x + w, y + 10); ctx.lineTo(x + w, y); ctx.lineTo(x + w - 10, y); ctx.stroke();
+            }
+
+            const audio = new AudioEngine();
+            let time = 0;
+            function animate() {
+                requestAnimationFrame(animate);
+                time += 0.01;
+                audio.update();
+                const m = audio.metrics;
+                const targetHue = updateOrganicParticles(time, m);
+
+                for (let i = 0; i < 128; i++) { bassHistoryData[i] = history.bass[i]; }
+                bassHistoryTexture.needsUpdate = true;
+                mountainUniforms.uTime.value = time; mountainUniforms.uBass.value = m.bass; mountainUniforms.uMid.value = m.mid;
+                mountainUniforms.uMouse.value.copy(mountainIntersect); mountainUniforms.uColor.value.setHSL(targetHue, 0.6, 0.2);
+                mountainUniforms.uBassPeakMode.value = config.bassPeakMode ? 1.0 : 0.0;
+                mountainUniforms.uSens.value = config.mountainSens;
+                mountainUniforms.uFogLevel.value = config.fogHeight;
+                fogUniforms.uTime.value = time; fogUniforms.uColor.value.setHSL(targetHue, 0.8, 0.1); fogUniforms.uMouse.value.copy(mountainIntersect);
+                fogUniforms.uHeight.value = config.fogHeight; fogUniforms.uTreble.value = m.treble;
+                floorUniforms.uTime.value = time; floorUniforms.uBass.value = m.bass; floorUniforms.uMid.value = m.mid; floorUniforms.uTreble.value = m.treble;
+                floorUniforms.uScale.value = config.floorScale; floorUniforms.uPattern.value = config.floorPattern; floorUniforms.uVortexSize.value = config.vortexSize;
+
+                // NEW: Update Vortex Density Uniform
+                floorUniforms.uVortexDensity = { value: config.vortexDensity }; // Needs to be set like this or updated directly if already object
+                // Correct way for existing object
+                if (floorUniforms.uVortexDensity) floorUniforms.uVortexDensity.value = config.vortexDensity;
+                else floorUniforms.uVortexDensity = { value: config.vortexDensity };
+
+                // NEW: Update Vortex Toggle Uniform
+                if (floorUniforms.uVortexOn) floorUniforms.uVortexOn.value = config.vortexOn ? 1.0 : 0.0;
+                else floorUniforms.uVortexOn = { value: config.vortexOn ? 1.0 : 0.0 };
+
+                // NEW: Update Dynamic Floor Radius Uniform & Scale Mesh
+                if (floorUniforms.uFloorRadius) floorUniforms.uFloorRadius.value = config.particleRadius; // Using repurposed config val
+                else floorUniforms.uFloorRadius = { value: config.particleRadius };
+
+                // Scale the physical mesh. 75.0 is the base radius (150/2)
+                const floorScale = config.particleRadius / 75.0;
+                floorPlane.scale.set(floorScale, floorScale, 1.0);
+
+
+                if (floorIntersect) { floorUniforms.uMouse.value.set(floorIntersect.x, floorIntersect.z); }
+                floorUniforms.uColorB.value.setHSL(targetHue, 0.8, 0.5);
+
+                if (config.showSphere) {
+                    fractalSphere.visible = true;
+                    const posAttribute = fractalSphere.geometry.attributes.position;
+                    const waveData = audio.waveArray;
+                    localMouse.copy(worldMouse).applyQuaternion(fractalSphere.quaternion.clone().invert());
+                    for (let i = 0; i < vertexCount; i++) {
+                        const ix = i * 3;
+                        const ox = originalSpherePos[ix]; const oy = originalSpherePos[ix + 1]; const oz = originalSpherePos[ix + 2];
+                        const nx = originalNormals[ix]; const ny = originalNormals[ix + 1]; const nz = originalNormals[ix + 2];
+                        let dirX = ox; let dirY = oy; let dirZ = oz;
+                        const len = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+                        if (len > 0.00001) { dirX /= len; dirY /= len; dirZ /= len; }
+                        const waveIndex = i % audio.bufferLength; const waveVal = (waveData[waveIndex] / 128.0) - 1.0;
+                        const noiseVal = noiseOffsets[i]; const mountainHeight = noiseVal * (m.bass * 4.0); const waveHeight = waveVal * (m.bass * 2.0);
+                        let totalDisplacement = 1.0 + (mountainHeight + waveHeight) * 0.3;
+                        const dxLocal = ox - localMouse.x; const dyLocal = oy - localMouse.y; const dzLocal = oz - localMouse.z;
+                        const distSq = dxLocal * dxLocal + dyLocal * dyLocal + dzLocal * dzLocal;
+                        if (distSq < 9.0) {
+                            const factor = 1.0 - (distSq / 9.0);
+                            const pull = Math.pow(factor, 8) * config.mouseForce;
+                            totalDisplacement += pull;
+                        }
+                        posAttribute.setXYZ(i, ox + (dirX * totalDisplacement), oy + (dirY * totalDisplacement), oz + (dirZ * totalDisplacement));
+                    }
+                    posAttribute.needsUpdate = true;
+                    fractalSphere.geometry.computeVertexNormals();
+                    const spinDir = config.spinReverse ? -1 : 1;
+                    let rotSpeed = config.spinSpeed;
+                    if (config.audioSpin) { rotSpeed += m.bass * config.spinSens; }
+                    rotSpeed *= spinDir;
+
+                    fractalSphere.rotation.y += rotSpeed;
+
+                    // Only tumble (Z-axis) for non-pyramid shapes
+                    if (config.shapeType !== 'pyramid') {
+                        fractalSphere.rotation.z += rotSpeed * 0.5;
+                    } else {
+                        // Ensure pyramid stays upright if it somehow got rotated
+                        fractalSphere.rotation.z = 0;
+                        fractalSphere.rotation.x = 0;
+                    }
+
+                    // Apply Manual Scale
+                    fractalSphere.scale.setScalar(config.shapeSize);
+
+                    fractalSphere.material.color.setHSL(targetHue, 0.8, 0.5); fractalSphere.material.emissive.setHSL(targetHue, 0.8, 0.2);
+                } else { fractalSphere.visible = false; }
+
+                applyPhysics(nodeSystem.geometry.attributes.position.array, nodeVelocities, nodeInitialPositions, nodeCount, m, time);
+                nodeSystem.geometry.attributes.position.needsUpdate = true;
+                nodeSystem.material.color.setHSL(targetHue, 1.0, 0.5);
+
+                const spinDir = config.spinReverse ? -1 : 1;
+                let camRot = config.spinSpeed;
+                if (config.audioSpin) { camRot += m.bass * config.spinSens; }
+                camTheta += camRot * spinDir;
+                const dynamicRadius = Math.max(5, camRadius - (m.treble * 15.0));
+                camera.position.x = dynamicRadius * Math.sin(camPhi) * Math.sin(camTheta);
+                camera.position.y = dynamicRadius * Math.cos(camPhi);
+                camera.position.z = dynamicRadius * Math.sin(camPhi) * Math.cos(camTheta);
+                camera.lookAt(0, 0, 0);
+
+                const fadeOpacity = 1.0 - config.trail;
+                fadeMaterial.opacity = Math.max(0.05, Math.min(0.95, fadeOpacity));
+
+                if (config.kaleidoscope) {
+                    if (!config.showSpace) { renderer.setClearColor(0x000000, 0); renderer.clear(); }
+                    renderer.setRenderTarget(renderTarget);
+                    renderer.render(fadeScene, fadeCamera);
+                    renderer.clearDepth();
+                    if (config.showSpace) {
+                        skyMesh.visible = true;
+                        skyUniforms.uTime.value = time; skyUniforms.uBass.value = m.bass; skyUniforms.uTreble.value = m.treble;
+                        skyUniforms.uColor.value.setHSL(targetHue, 0.8, 0.2); skyMesh.rotation.y = time * 0.05;
+                        renderer.render(scene, camera);
+                    } else {
+                        skyMesh.visible = false;
+                        renderer.render(scene, camera);
+                    }
+                    renderer.setRenderTarget(null);
+                    kaleidoUniforms.tDiffuse.value = renderTarget.texture;
+                    kaleidoUniforms.uDivisions.value = config.kalDivisions;
+                    renderer.render(kaleidoScene, kaleidoCamera);
+                } else {
+                    renderer.setRenderTarget(null);
+                    renderer.render(fadeScene, fadeCamera);
+                    renderer.clearDepth();
+                    if (config.showSpace) {
+                        skyMesh.visible = true;
+                        skyUniforms.uTime.value = time; skyUniforms.uBass.value = m.bass; skyUniforms.uTreble.value = m.treble;
+                        skyUniforms.uColor.value.setHSL(targetHue, 0.8, 0.2); skyMesh.rotation.y = time * 0.05;
+                    } else { skyMesh.visible = false; }
+                    renderer.render(scene, camera);
+                }
+
+                ctx2d.clearRect(0, 0, canvasWidth, canvasHeight);
+                if (audio.isInit) drawHUD(m, targetHue);
+            }
+
+            // NEW: Button Logic for Dual Inputs
+            const btnMic = document.getElementById('btn-mic');
+            const btnUpload = document.getElementById('btn-upload');
+            const inpFile = document.getElementById('inp-file');
+            const loader = document.getElementById('loader');
+
+            // Volume Logic
+            const inpVol = document.getElementById('inp-volume');
+            if (inpVol) {
+                inpVol.addEventListener('input', (e) => {
+                    if (audio.gainNode) audio.gainNode.gain.value = parseFloat(e.target.value);
+                });
+            }
+
+            // Toggle Mic Logic
+            uiElements.mic.chk.addEventListener('change', async (e) => {
+                if (e.target.checked) {
+                    const success = await audio.initMic();
+                    if (!success) {
+                        e.target.checked = false; // revert if failed
+                    }
+                } else {
+                    // If unchecked, stop mic? or just mute?
+                    // AudioEngine doesn't have a pure 'stop mic' without stopping context easily.
+                    // But if user unchecks, they might want silence or just disable input.
+                    // For now, we can just stop the audio processing or similar.
+                    audio.stop();
+                }
+            });
+
+            // Initialize buttons inside IIFE scope
+            if (btnMic) {
+                btnMic.addEventListener('click', async () => {
+                    btnMic.textContent = "INITIALIZING...";
+                    if (loader) loader.classList.add('active');
+                    const success = await audio.initMic();
+                    if (success) {
+                        if (document.getElementById('overlay')) document.getElementById('overlay').classList.add('hidden');
+                        if (document.getElementById('controls')) document.getElementById('controls').classList.remove('hidden');
+                        // Sync the checkbox in panel
+                        uiElements.mic.chk.checked = true;
+                        animate();
+                    } else {
+                        btnMic.textContent = "ERROR - RETRY";
+                        if (loader) loader.classList.remove('active');
+                    }
+                });
+            }
+
+            if (btnUpload) {
+                btnUpload.addEventListener('click', () => {
+                    if (inpFile) inpFile.click();
+                });
+            }
+
+            if (inpFile) {
+                inpFile.addEventListener('change', async (e) => {
+                    if (e.target.files.length > 0) {
+                        const file = e.target.files[0];
+                        if (btnUpload) btnUpload.textContent = "LOADING TRACK...";
+                        if (loader) loader.classList.add('active');
+                        const success = await audio.initFile(file);
+                        if (success) {
+                            if (document.getElementById('overlay')) document.getElementById('overlay').classList.add('hidden');
+                            if (document.getElementById('controls')) document.getElementById('controls').classList.remove('hidden');
+                            if (document.getElementById('audio-controls-section')) document.getElementById('audio-controls-section').classList.remove('display-none'); // Show player
+                            // Ensure Mic checkbox is unchecked when file is loaded
+                            uiElements.mic.chk.checked = false;
+                            animate();
+                        } else {
+                            if (btnUpload) btnUpload.textContent = "ERROR - RETRY";
+                            if (loader) loader.classList.remove('active');
+                        }
+                    }
+                });
+            }
+
+            // Music Player Logic
+            const btnStop = document.getElementById('pl-stop');
+            const btnPlay = document.getElementById('pl-play');
+            const btnPause = document.getElementById('pl-pause');
+            const btnLoad = document.getElementById('pl-load');
+
+            function resetPlayerUI() {
+                if (btnStop) btnStop.classList.remove('active');
+                if (btnPlay) btnPlay.classList.remove('active');
+                if (btnPause) btnPause.classList.remove('active');
+            }
+
+            if (btnStop) {
+                btnStop.addEventListener('click', () => {
+                    audio.stop();
+                    resetPlayerUI();
+                    btnStop.classList.add('active');
+                });
+            }
+
+            if (btnPlay) {
+                btnPlay.addEventListener('click', () => {
+                    audio.play();
+                    resetPlayerUI();
+                    btnPlay.classList.add('active');
+                });
+            }
+
+            if (btnPause) {
+                btnPause.addEventListener('click', () => {
+                    audio.pause();
+                    resetPlayerUI();
+                    btnPause.classList.add('active');
+                });
+            }
+
+            if (btnLoad) {
+                btnLoad.addEventListener('click', () => {
+                    if (inpFile) inpFile.click();
+                });
+            }
+
+        })(); // End IIFE
+    </script>
+</body>
+
+</html>
